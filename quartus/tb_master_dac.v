@@ -26,6 +26,36 @@ module tb_master_dac(
 		if (!reset)
 			$fwrite(f, "%d, %d, %b\n", x, y_lim, y_dac);
 	end
+	
+	// stimuli
+	initial begin
+		f = $fopen("output.csv", "w");
+		clk_dsp = 0;
+		clk_ds  = 0;
+		reset   = 1;
+		x       = 32'sd0;
+		gain    = 16'd4096; // 0 dB (ganho unitário em Q4.12)
+		#200;
+		reset   = 0;
 
+		// 1. Zona limpa (0,5 -> esperado: +16384)
+		x = 32'sd8388608;
+		#400;
+
+		// 2. Zona de saturação suave (1,0 -> esperado: 24576 + 8192/2 = +28672)
+		x = 32'sd16777216;
+		#400;
+
+		// 3. Teto máximo (1,5 -> esperado: +32767)
+		x = 32'sd25165824;
+		#400;
+
+		// 4. Teto negativo (-1,5 -> esperado: -32768)
+		x = -32'sd25165824;
+		#400;
+
+		$fclose(f);
+		$finish;
+	end
 );
 endmodule
