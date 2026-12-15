@@ -1,4 +1,4 @@
-module master_limiter #(
+module master_limiter (
 	input 						reset,
 	input 						clk,
 	input 		signed [31:0] x,
