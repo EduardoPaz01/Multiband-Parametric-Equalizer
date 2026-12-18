@@ -20,19 +20,19 @@
 //  Latencia medida: 28 ciclos de clock para 3 secoes (~0,56 us a 50 MHz).
 // ============================================================================
 module eq_biquad_cascade #(
-    parameter NSEC = 3,     // numero de secoes (bandas)
+    parameter NSEC = 3,     // Numero de secoes (bandas)
     parameter DW   = 24,    // largura da amostra de entrada
     parameter GB   = 4,     // bits de guarda (headroom) na saida e no estado
     parameter CW   = 32,    // largura dos coeficientes
     parameter CF   = 29,    // bits fracionarios dos coeficientes (Q3.29)
-    parameter SX   = 12     // bits fracionarios extras no estado
+    parameter SX   = 12     // Bits fracionarios extras no estado
 )(
     input  wire                     clk,
     input  wire                     rst_n,
 
     input  wire                     s_valid,
     input  wire signed [DW-1:0]     s_data,
-    input  wire [NSEC*5*CW-1:0]     coef_bus,   // secao k: bits [(5k+i)*CW +: CW]
+    input  wire [NSEC*5*CW-1:0]     coef_bus,   // Secao k: bits [(5k+i)*CW +: CW]
 
     output reg                      m_valid,
     output reg  signed [DW+GB-1:0]  m_data,
@@ -45,28 +45,32 @@ module eq_biquad_cascade #(
     localparam HC   = CW / 2;
     localparam ACCW = YW + CW + 4;
 
-    localparam signed [YW-1:0]   YMAX = {1'b0, {(YW-1){1'b1}}};
+    localparam signed [YW-1:0]   YMAX = {1'b0, {(YW-1){1'b1}}}; //limites de 40 bits
     localparam signed [YW-1:0]   YMIN = {1'b1, {(YW-1){1'b0}}};
     localparam signed [XW-1:0]   OMAX = {1'b0, {(XW-1){1'b1}}};
     localparam signed [XW-1:0]   OMIN = {1'b1, {(XW-1){1'b0}}};
     localparam signed [ACCW-1:0] HALF = 1 <<< (CF-1);
 
-    // ------------------------------------------------------------------ estado
-    (* ramstyle = "logic" *) reg signed [YW-1:0] x1 [0:NSEC-1];
+    // estado
+    (* ramstyle = "logic" *) reg signed [YW-1:0] x1 [0:NSEC-1]; // É uma diretiva força a não usar memória dedicada
     (* ramstyle = "logic" *) reg signed [YW-1:0] x2 [0:NSEC-1];
     (* ramstyle = "logic" *) reg signed [YW-1:0] y1 [0:NSEC-1];
     (* ramstyle = "logic" *) reg signed [YW-1:0] y2 [0:NSEC-1];
 
-    reg [NSEC*5*CW-1:0] coef_lat;
+    reg [NSEC*5*CW-1:0] coef_lat; //Todos os coef em um veetor, mantendo caminho único para os param
 
-    localparam [1:0] S_IDLE = 2'd0, S_ISSUE = 2'd1, S_WAIT = 2'd2;
+	 // Coisas da fsm
+    localparam [1:0] 
+			S_IDLE = 2'd0,  // Aguarda amostra
+			S_ISSUE = 2'd1, // Envia termos da equação para o multiplicador 
+			S_WAIT = 2'd2;  // aguarda a conclusão dos cálculos e atualiza os estados
     reg [1:0]           st;
     reg [3:0]           sec;
     reg [2:0]           ti;
     reg signed [YW-1:0] x_cur;
     reg                 clip_acc;
 
-    // ----------------------------------------------- selecao dos 5 termos/secao
+    // Selecao dos 5 termos secao
     reg signed [YW-1:0] term_a;
     always @(*) begin
         case (ti)
@@ -79,12 +83,12 @@ module eq_biquad_cascade #(
     end
     wire [CW-1:0] term_b = coef_lat[(sec*5 + ti)*CW +: CW];
 
-    // --------------------------------------------------------- pipeline do MAC
+    // pipeline do MAC Multiply-Accumulate
     // estagio 0: registradores de operandos
     reg signed [YW-1:0] op_a;
     reg        [CW-1:0] op_b;
     reg                 v0, f0, l0;
-    // estagio 1: dois produtos parciais  A*Bhi e A*Blo (Blo sem sinal)
+    // estagio 1: dois produtos parciais  A*Bhi e A*Blo
     wire signed [HC:0]   b_lo = {1'b0, op_b[HC-1:0]};
     wire signed [HC-1:0] b_hi = op_b[CW-1:HC];
     reg  signed [YW+HC:0]   p_lo;
@@ -100,9 +104,9 @@ module eq_biquad_cascade #(
     reg                 v3, l3;
 
     always @(posedge clk) begin
-        p_lo  <= op_a * b_lo;
-        p_hi  <= op_a * b_hi;
-        sum_r <= (p_hi_x <<< HC) + p_lo_x;
+        p_lo  <= op_a * b_lo; // solução para aproveitar o multiplicador de 16 bits
+        p_hi  <= op_a * b_hi; // com a separação com o coef fugimos da multiplicaçao de 32 X 40
+        sum_r <= (p_hi_x <<< HC) + p_lo_x; // Note que <<< é aritmético, necessário para calculos com sinal
         if (v2) acc <= (f2 ? {ACCW{1'b0}} : acc) + sum_r;
     end
 
@@ -117,7 +121,7 @@ module eq_biquad_cascade #(
         end
     end
 
-    // ---------------------------------- arredondamento e saturacao do resultado
+    // 	 arredondamento e saturacao do resultado
     wire done = v3 & l3;                                   // acc final valido
 
     wire signed [ACCW-1:0]    acc_rnd = acc + HALF;        // round-half-up
@@ -133,7 +137,7 @@ module eq_biquad_cascade #(
     wire o_neg = (y_o < OMIN);
     wire signed [XW-1:0] m_nxt = o_pos ? OMAX : (o_neg ? OMIN : y_o[XW-1:0]);
 
-    // ---------------------------------------------------------------------- FSM
+    // FSM
     integer i;
     always @(posedge clk) begin
         m_valid <= 1'b0;

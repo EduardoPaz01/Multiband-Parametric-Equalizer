@@ -126,14 +126,123 @@ module DE10_LITE_Golden_Top(
 //=======================================================
 //  REG/WIRE declarations
 //=======================================================
+	wire sys_clk;
+	wire rst_n;
+	wire reset;
 
+	reg  adc_valid;
+	wire [11:0] adc_value;
+	wire [11:0] adc_data;
+	reg [7:0] adc_valid_count;
 
+	wire audio_valid;
+	wire signed [23:0] audio_data;
+	wire audio_dec_valid;
+	wire signed [23:0] audio_dec_data;
+	wire audio_clip;
+	wire audio_overrun;
 
+	wire eq_valid;
+	wire signed [27:0] eq_data;
+	wire eq_busy;
+	wire eq_clip;
+	wire eq_overrun;
+
+	wire signed [23:0] limiter_input;
+	wire signed [31:0] limiter_x;
+	wire signed [15:0] limiter_output;
+	wire [15:0] master_gain;
+	wire pdm_output;
+
+	assign sys_clk = MAX10_CLK1_50;
+	assign rst_n = KEY[0];
+	assign reset = ~KEY[0];
+	assign adc_data = adc_value;
+
+	assign master_gain = 16'd4096; // ganho unitario em Q4.12
+	assign limiter_input = eq_data >>> 4; // 28 -> 24 bits, retirando 4 guard bits
+	assign limiter_x = {{8{limiter_input[23]}}, limiter_input};
+
+	assign LEDR[0] = audio_clip;
+	assign LEDR[1] = audio_overrun;
+	assign LEDR[2] = eq_clip;
+	assign LEDR[3] = eq_overrun;
+	assign LEDR[4] = eq_busy;
+	assign LEDR[9:5] = 5'b00000;
+	assign GPIO[0] = pdm_output;
+
+	// O max10_adc exporta o CH0 continuamente. Um strobo a 384 kHz
+	// fornece ao audio_in_chain o pulso esperado por adc_valid.
+	always @(posedge sys_clk or negedge rst_n) begin
+		if (!rst_n) begin
+			adc_valid_count <= 8'd0;
+			adc_valid       <= 1'b0;
+		end else begin
+			adc_valid <= (adc_valid_count == 8'd129);
+			if (adc_valid_count == 8'd129)
+				adc_valid_count <= 8'd0;
+			else
+				adc_valid_count <= adc_valid_count + 8'd1;
+		end
+	end
 
 //=======================================================
 //  Structural coding
 //=======================================================
 
+  max10_adc adc_inst (
+    .CLOCK (MAX10_CLK1_50),
+    .RESET (~KEY[0]),
+    .CH0   (adc_value),
+    .CH1   (),
+    .CH2   (),
+    .CH3   (),
+    .CH4   (),
+    .CH5   (),
+    .CH6   (),
+    .CH7   ()
+  );
+
+	audio_in_chain u_audio_in (
+		.clk       (sys_clk),
+		.rst_n     (rst_n),
+		.adc_valid (adc_valid),
+		.adc_data  (adc_data),
+		.out_valid (audio_valid),
+		.out_data  (audio_data),
+		.dec_valid (audio_dec_valid),
+		.dec_data  (audio_dec_data),
+		.clip      (audio_clip),
+		.overrun   (audio_overrun)
+	);
+
+	eq3_dsp u_eq (
+		.clk      (sys_clk),
+		.rst_n    (rst_n),
+		.s_valid  (audio_valid),
+		.s_data   (audio_data),
+		.gain_db  (15'd0),
+		.m_valid  (eq_valid),
+		.m_data   (eq_data),
+		.busy     (eq_busy),
+		.clip     (eq_clip),
+		.overrun  (eq_overrun)
+	);
+
+	master_limiter u_master (
+		.reset (reset),
+		.clk   (sys_clk),
+		.x     (limiter_x),
+		.gain  (master_gain),
+		.y     (limiter_output)
+	);
+
+	delta_sigma_dac u_dac (
+		.reset (reset),
+		.clk   (sys_clk),
+		.x     (limiter_output),
+		.y     (pdm_output)
+	);
 
 
 endmodule

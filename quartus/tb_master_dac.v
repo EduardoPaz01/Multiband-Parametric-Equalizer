@@ -1,5 +1,5 @@
 `timescale 100ns/100ns
-module tb_master_dac
+module tb_master_dac;
 
 	integer f;
 	reg reset;
